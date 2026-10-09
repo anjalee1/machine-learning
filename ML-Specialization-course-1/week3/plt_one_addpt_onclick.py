@@ -1,0 +1,220 @@
+import time
+import copy
+import math
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.widgets import Button, CheckButtons
+from matplotlib.patches import FancyArrowPatch
+
+dlblue = '#0096ff'; dlorange = '#FF9300'; dldarkred = '#C00000'
+dlmagenta = '#FF40FF'; dlpurple = '#7030A0'
+
+
+def sigmoid(z):
+    z = np.clip(z, -500, 500)  # protect against overflow
+    return 1.0 / (1.0 + np.exp(-z))
+
+
+def compute_cost_matrix(X, y, w, b, logistic=False, lambda_=0):
+    m = X.shape[0]
+    z = X @ w + b
+    if logistic:
+        # equals -y*log(sigmoid(z)) - (1-y)*log(1-sigmoid(z)), but numerically stable
+        cost = np.sum(np.logaddexp(0, z) - y * z) / m
+    else:
+        cost = np.sum((z - y) ** 2) / (2 * m)
+    cost += (lambda_ / (2 * m)) * np.sum(w ** 2)
+    return cost
+
+
+def compute_gradient_matrix(X, y, w, b, logistic=False, lambda_=0):
+    m = X.shape[0]
+    z = X @ w + b
+    f_wb = sigmoid(z) if logistic else z
+    err = f_wb - y
+    dj_dw = (X.T @ err) / m + (lambda_ / m) * w
+    dj_db = np.sum(err) / m
+    return dj_db, dj_dw
+
+
+def gradient_descent(X, y, w_in, b_in, alpha, num_iters,
+                     logistic=False, lambda_=0, verbose=True):
+    J_history = []
+    w = copy.deepcopy(w_in).reshape(-1, 1)
+    b = b_in
+    y = y.reshape(-1, 1)
+
+    for i in range(num_iters):
+        dj_db, dj_dw = compute_gradient_matrix(X, y, w, b, logistic, lambda_)
+        w = w - alpha * dj_dw
+        b = b - alpha * dj_db
+        if i < 100000:
+            J_history.append(compute_cost_matrix(X, y, w, b, logistic, lambda_))
+        if verbose and i % math.ceil(num_iters / 10) == 0:
+            print(f"Iteration {i:4d}: Cost {J_history[-1]}")
+
+    return w.reshape(w_in.shape), b, J_history
+
+
+class plt_one_addpt_onclick:
+    """ class to run one interactive plot """
+    def __init__(self, x, y, w, b, logistic=True):
+        self.logistic = logistic
+        pos = y == 1
+        neg = y == 0
+
+        fig, ax = plt.subplots(1, 1, figsize=(8, 4))
+        fig.canvas.toolbar_visible = False
+        fig.canvas.header_visible = False
+        fig.canvas.footer_visible = False
+
+        plt.subplots_adjust(bottom=0.25)
+        ax.scatter(x[pos], y[pos], marker='x', s=80, c='red', label="malignant")
+        ax.scatter(x[neg], y[neg], marker='o', s=100, label="benign",
+                   facecolors='none', edgecolors=dlblue, lw=3)
+        ax.set_ylim(-0.05, 1.1)
+        xlim = ax.get_xlim()
+        ax.set_xlim(xlim[0], xlim[1] * 2)
+        ax.set_ylabel('y')
+        ax.set_xlabel('Tumor Size')
+        self.alegend = ax.legend(loc='lower right')
+        if self.logistic:
+            ax.set_title("Example of Logistic Regression on Categorical Data")
+        else:
+            ax.set_title("Example of Linear Regression on Categorical Data")
+
+        ax.text(0.65, 0.8, "[Click to add data points]", size=10, transform=ax.transAxes)
+
+        axcalc = plt.axes([0.1, 0.05, 0.38, 0.075])
+        axthresh = plt.axes([0.5, 0.05, 0.38, 0.075])
+        self.tlist = []
+
+        self.fig = fig
+        self.ax = [ax, axcalc, axthresh]
+        self.x = x
+        self.y = y
+        self.w = copy.deepcopy(w)
+        self.b = b
+        f_wb = np.matmul(self.x.reshape(-1, 1), self.w) + self.b
+        if self.logistic:
+            self.aline = self.ax[0].plot(self.x, sigmoid(f_wb), color=dlblue)
+            self.bline = self.ax[0].plot(self.x, f_wb, color=dlorange, lw=1)
+        else:
+            self.aline = self.ax[0].plot(self.x, sigmoid(f_wb), color=dlblue)
+
+        self.cid = fig.canvas.mpl_connect('button_press_event', self.add_data)
+        if self.logistic:
+            self.bcalc = Button(axcalc, 'Run Logistic Regression (click)', color=dlblue)
+            self.bcalc.on_clicked(self.calc_logistic)
+        else:
+            self.bcalc = Button(axcalc, 'Run Linear Regression (click)', color=dlblue)
+            self.bcalc.on_clicked(self.calc_linear)
+        self.bthresh = CheckButtons(axthresh, ('Toggle 0.5 threshold (after regression)',))
+        self.bthresh.on_clicked(self.thresh)
+        self.resize_sq(self.bthresh)
+
+    def add_data(self, event):
+        if event.inaxes == self.ax[0]:
+            x_coord = event.xdata
+            y_coord = event.ydata
+            if y_coord > 0.5:
+                self.ax[0].scatter(x_coord, 1, marker='x', s=80, c='red')
+                self.y = np.append(self.y, 1)
+            else:
+                self.ax[0].scatter(x_coord, 0, marker='o', s=100,
+                                   facecolors='none', edgecolors=dlblue, lw=3)
+                self.y = np.append(self.y, 0)
+            self.x = np.append(self.x, x_coord)
+        self.fig.canvas.draw()
+
+    def calc_linear(self, event):
+        if self.bthresh.get_status()[0]:
+            self.remove_thresh()
+        for it in [1, 1, 1, 1, 1, 2, 4, 8, 16, 32, 64, 128, 256]:
+            self.w, self.b, _ = gradient_descent(
+                self.x.reshape(-1, 1), self.y.reshape(-1, 1),
+                self.w.reshape(-1, 1), self.b, 0.01, it,
+                logistic=False, lambda_=0, verbose=False)
+            self.aline[0].remove()
+            self.alegend.remove()
+            y_hat = np.matmul(self.x.reshape(-1, 1), self.w) + self.b
+            self.aline = self.ax[0].plot(
+                self.x, y_hat, color=dlblue,
+                label=f"y = {np.squeeze(self.w):0.2f}x+({self.b:0.2f})")
+            self.alegend = self.ax[0].legend(loc='lower right')
+            time.sleep(0.3)
+            self.fig.canvas.draw()
+        if self.bthresh.get_status()[0]:
+            self.draw_thresh()
+            self.fig.canvas.draw()
+
+    def calc_logistic(self, event):
+        if self.bthresh.get_status()[0]:
+            self.remove_thresh()
+        for it in [1, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096]:
+            self.w, self.b, _ = gradient_descent(
+                self.x.reshape(-1, 1), self.y.reshape(-1, 1),
+                self.w.reshape(-1, 1), self.b, 0.1, it,
+                logistic=True, lambda_=0, verbose=False)
+            self.aline[0].remove()
+            self.bline[0].remove()
+            self.alegend.remove()
+            xlim = self.ax[0].get_xlim()
+            x_hat = np.linspace(*xlim, 30)
+            y_hat = sigmoid(np.matmul(x_hat.reshape(-1, 1), self.w) + self.b)
+            self.aline = self.ax[0].plot(x_hat, y_hat, color=dlblue, label="y = sigmoid(z)")
+            f_wb = np.matmul(x_hat.reshape(-1, 1), self.w) + self.b
+            self.bline = self.ax[0].plot(
+                x_hat, f_wb, color=dlorange, lw=1,
+                label=f"z = {np.squeeze(self.w):0.2f}x+({self.b:0.2f})")
+            self.alegend = self.ax[0].legend(loc='lower right')
+            time.sleep(0.3)
+            self.fig.canvas.draw()
+        if self.bthresh.get_status()[0]:
+            self.draw_thresh()
+            self.fig.canvas.draw()
+
+    def thresh(self, event):
+        if self.bthresh.get_status()[0]:
+            self.draw_thresh()
+        else:
+            self.remove_thresh()
+
+    def draw_thresh(self):
+        ws = np.squeeze(self.w)
+        xp5 = -self.b / ws if self.logistic else (0.5 - self.b) / ws
+        ylim = self.ax[0].get_ylim()
+        xlim = self.ax[0].get_xlim()
+        a = self.ax[0].fill_between([xlim[0], xp5], [ylim[1], ylim[1]], alpha=0.2, color=dlblue)
+        b = self.ax[0].fill_between([xp5, xlim[1]], [ylim[1], ylim[1]], alpha=0.2, color=dldarkred)
+        c = self.ax[0].annotate("Malignant", xy=[xp5, 0.5], xycoords='data',
+                                xytext=[30, 5], textcoords='offset points')
+        d = FancyArrowPatch(
+            posA=(xp5, 0.5), posB=(xp5 + 1.5, 0.5), color=dldarkred,
+            arrowstyle='simple, head_width=5, head_length=10, tail_width=0.0')
+        self.ax[0].add_artist(d)
+        e = self.ax[0].annotate("Benign", xy=[xp5, 0.5], xycoords='data',
+                                xytext=[-70, 5], textcoords='offset points', ha='left')
+        f = FancyArrowPatch(
+            posA=(xp5, 0.5), posB=(xp5 - 1.5, 0.5), color=dlblue,
+            arrowstyle='simple, head_width=5, head_length=10, tail_width=0.0')
+        self.ax[0].add_artist(f)
+        self.tlist = [a, b, c, d, e, f]
+        self.fig.canvas.draw()
+
+    def remove_thresh(self):
+        for artist in self.tlist:
+            artist.remove()
+        self.fig.canvas.draw()
+
+    def resize_sq(self, bcid):
+        """ resizes the check box (only works on older matplotlib; skipped otherwise) """
+        try:
+            h = bcid.rectangles[0].get_height()
+            bcid.rectangles[0].set_height(3 * h)
+            ymax = bcid.rectangles[0].get_bbox().y1
+            ymin = bcid.rectangles[0].get_bbox().y0
+            bcid.lines[0][0].set_ydata([ymax, ymin])
+            bcid.lines[0][1].set_ydata([ymin, ymax])
+        except AttributeError:
+            pass  # newer matplotlib: checkbox keeps its default size
